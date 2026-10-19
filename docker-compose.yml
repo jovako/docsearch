@@ -5,9 +5,8 @@
 
 services:
   proxy:
-    image: ${PROXY_IMAGE:?set PROXY_IMAGE in .env from the Privatemode quickstart}
-    environment:
-      - PRIVATEMODE_API_KEY=${PRIVATEMODE_API_KEY:?set PRIVATEMODE_API_KEY in .env}
+    image: ${PROXY_IMAGE:?set PROXY_IMAGE in .env}
+    command: ["--api-key", "${PRIVATEMODE_API_KEY:?set PRIVATEMODE_API_KEY in .env}"]
     networks:
       - agent_net
       - egress
