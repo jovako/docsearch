@@ -1,0 +1,19 @@
+# Document search environment configuration
+
+paths:
+  docs_dir: ./docs          # put your PDFs / DOCX / TXT / MD files here (subfolders allowed)
+  data_dir: ./data          # index database and caches are stored here
+  index_db: ./data/index.sqlite
+
+llm_api:                    # Privatemode proxy, OpenAI-compatible
+  base_url: http://localhost:8080/v1
+  api_key_env: PRIVATEMODE_API_KEY
+  chat_model: gpt-oss-120b  # check the live model list before use
+  embedding_model: qwen3-embedding-4b
+
+chunking:
+  max_tokens: 500           # approximate target size per chunk
+  overlap_tokens: 60
+
+retrieval:
+  top_k: 8

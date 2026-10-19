@@ -1,0 +1,6 @@
+pymupdf
+python-docx
+numpy
+openai
+pyyaml
+pytest

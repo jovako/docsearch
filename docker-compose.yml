@@ -1,0 +1,42 @@
+# Two networks:
+#   agent_net  is internal: no route to the internet, only to other services on it.
+#   egress     lets the proxy reach Privatemode. The agent is not attached to it.
+# So the agent can talk to the proxy and nothing else.
+
+services:
+  proxy:
+    image: ${PROXY_IMAGE:?set PROXY_IMAGE in .env from the Privatemode quickstart}
+    environment:
+      - PRIVATEMODE_API_KEY=${PRIVATEMODE_API_KEY:?set PRIVATEMODE_API_KEY in .env}
+    networks:
+      - agent_net
+      - egress
+    restart: unless-stopped
+
+  agent:
+    build: .
+    depends_on:
+      - proxy
+    networks:
+      - agent_net
+    user: "${AGENT_UID:-1000}:${AGENT_GID:-1000}"   # match your host user: run `id -u`
+    read_only: true                                  # root filesystem is read-only
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 2g
+    pids_limit: 200
+    environment:
+      - LLM_BASE_URL=http://proxy:8080/v1
+    volumes:
+      - ./docs:/app/docs:ro          # documents: read-only
+      - ./data:/app/data             # index: the only writable location
+
+networks:
+  agent_net:
+    internal: true
+  egress:
+    driver: bridge
