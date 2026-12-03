@@ -1,0 +1,49 @@
+# CLAUDE.md
+
+Local document search: index PDFs/DOCX/TXT/MD from `docs/` into one SQLite file, then run hybrid (embedding + BM25) search. Embeddings come from a **Privatemode proxy** (OpenAI-compatible, confidential-computing LLM API), never from a public endpoint. Documents are largely German university module handbooks and lecture notes, so expect German queries.
+
+## Commands
+
+```bash
+python -m pip install -r requirements.txt
+python -m src.check_env               # packages, docs/, data/, proxy + embedding call
+python -m src.ingest                  # incremental index update
+python -m src.ingest --rebuild        # wipe index, re-embed everything
+python -m src.search "query"          # -k N, --json
+python -m pytest                      # offline; uses FakeEmbedder, no proxy needed
+python -m pytest tests/test_chunk.py::test_short_text_is_one_chunk
+```
+
+- All entry points are run as modules (`python -m src.x`) from the repo root; imports are `from src.x import ...`. There is no pytest config or `conftest.py`, so prefer `python -m pytest` (it puts the repo root on `sys.path`).
+- Docker: `docker compose run --rm agent python -m src.ingest` (needs `.env`, see `.env.example`).
+
+## Architecture
+
+Pipeline: `extract` → `chunk` → `embed` → `store`, orchestrated by `ingest`; `search` reads from `store`.
+
+- [src/config.py](src/config.py) — loads `config.yaml`; resolves all `paths.*` to absolute paths relative to the repo root; `LLM_BASE_URL` env var overrides `llm_api.base_url` (used in Docker).
+- [src/extract.py](src/extract.py) — file → `list[(page, text)]`. Page is 1-based for PDF, `None` for DOCX/TXT/MD. `pymupdf` and `docx` are imported lazily so tests don't need them. `SUPPORTED` is the single source of truth for file types.
+- [src/chunk.py](src/chunk.py) — word-window chunking, no tokenizer (tokens ≈ words / 0.75). Each `Chunk` carries `page_start`/`page_end` for citations.
+- [src/embed.py](src/embed.py) — `Embedder` Protocol (`model` attr + `embed(texts) -> np.ndarray`); `ApiEmbedder` batches and retries with exponential backoff.
+- [src/store.py](src/store.py) — SQLite schema: `meta`, `documents` (path + sha256), `chunks` (float32 L2-normalised embedding blobs), external-content FTS5 table `chunks_fts` kept in sync by triggers. Vector search is a brute-force dot product over the full matrix in numpy.
+- [src/ingest.py](src/ingest.py) — discovers files, skips unchanged ones by SHA-256, replaces changed ones in a single transaction, deletes vanished ones. One failing file is logged and recorded in `Report.failed`, not fatal. Exit code 1 if anything failed.
+- [src/search.py](src/search.py) — top 50 from each retriever, merged with reciprocal rank fusion (`RRF_K=60`). The `query_prefix` from config is added to **queries only**, not documents (Qwen3 embedding convention).
+- [src/safe_paths.py](src/safe_paths.py) — `resolve_doc_path` resolves symlinks and rejects anything outside `docs/` (`PathOutsideSandbox`).
+
+## Invariants to preserve
+
+- **Sandbox**: every file read from `docs/` must go through `resolve_doc_path`. Symlinks that escape `docs/` are skipped during discovery. Keep this for any new code that opens documents.
+- **One embedding model per index**: the model name is stored in `meta`; `Store.check_embedding_model` raises if config changes. Changing `embedding_model` means `--rebuild`.
+- **FTS safety**: `Store.keyword_search` quotes each term and ORs them so user input can't inject FTS5 syntax. Don't pass raw queries to `MATCH`.
+- **Atomic per-document writes**: `replace_document` deletes and reinserts within one `with self.db:` transaction.
+- Document identity is the POSIX path relative to `docs_dir`.
+- Tests must stay offline: inject a fake `Embedder` instead of calling the API (see `FakeEmbedder` in [tests/test_ingest_search.py](tests/test_ingest_search.py)).
+
+## Security / deployment model
+
+[docker-compose.yml](docker-compose.yml) is deliberately locked down: the `agent` container sits only on an `internal` network and can reach the proxy and nothing else. It runs as a non-root UID with a read-only root filesystem, all capabilities dropped, `docs/` mounted read-only, and `data/` as the only writable mount. Don't loosen these settings (network egress, writable mounts, capabilities) without being asked. `.devcontainer/` is the dev sandbox and is gitignored. Its `init-firewall.sh` is kept as an example only and is not run (nothing starts it), so the devcontainer has normal outbound access, including to PyPI. Don't wire it in or delete it.
+
+## Repo notes
+
+- `docs/*` and `data/*` are gitignored (only `.gitkeep` is tracked); real documents and `data/index.sqlite` live there locally. Never commit them or `.env`.
+- Code style: Python 3.12 (`X | None`, `Path.is_relative_to`), dataclasses, type hints, short module docstrings explaining the *why*. No linter/formatter is configured.

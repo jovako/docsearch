@@ -7,8 +7,7 @@ import sys
 from pathlib import Path
 
 from src.config import load_config
-
-SUPPORTED = {".pdf", ".docx", ".txt", ".md"}
+from src.extract import SUPPORTED
 
 
 def check_packages() -> bool:

@@ -18,6 +18,32 @@ Follow the Privatemode quickstart to run the proxy on port 8080, then export you
 
 All four checks should pass before indexing. The API check needs the proxy running.
 
+## Index the documents
+
+    python -m src.ingest              # incremental: only new or changed files
+    python -m src.ingest --rebuild    # re-embed everything (needed after changing embedding_model)
+
+Files are tracked by path and SHA-256. Changed files are re-indexed, deleted files are
+removed from the index. PDFs without a text layer (scans) are reported as "without text".
+
+## Search
+
+    python -m src.search "Wie viele ECTS hat das Modul Quantenmechanik?"
+    python -m src.search -k 3 --json "partition function"
+
+Search is hybrid: embedding similarity plus BM25 keyword ranking (SQLite FTS5), merged
+with reciprocal rank fusion. Each hit shows the file, the page range, and its rank in
+both lists.
+
+## In Docker
+
+    docker compose run --rm agent python -m src.ingest
+    docker compose run --rm agent python -m src.search "your question"
+
+## Tests
+
+    pytest                            # no API or proxy needed; uses a fake embedder
+
 ## Layout
 
     config.yaml        settings: paths, model names, chunk sizes
@@ -25,3 +51,10 @@ All four checks should pass before indexing. The API check needs the proxy runni
     data/              index database and caches (generated)
     src/config.py      loads config.yaml
     src/check_env.py   environment check
+    src/extract.py     PDF / DOCX / TXT / MD -> text per page
+    src/chunk.py       text -> overlapping chunks with page ranges
+    src/embed.py       embedding client for the proxy
+    src/store.py       SQLite index: documents, chunks, vectors, FTS5
+    src/ingest.py      CLI: build / update the index
+    src/search.py      CLI: hybrid search
+    src/safe_paths.py  keeps every file access inside docs/

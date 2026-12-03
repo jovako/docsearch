@@ -1,0 +1,113 @@
+"""Hybrid search over the index: embedding similarity + BM25 keywords,
+combined with reciprocal rank fusion (RRF).
+
+    python -m src.search "Wie viele ECTS hat das Modul Quantenmechanik?"
+    python -m src.search -k 3 --json "statistical physics partition function"
+
+Vector search finds paraphrases; keyword search finds exact terms such as
+module codes or names that embeddings tend to blur. RRF needs no score
+calibration between the two.
+"""
+import argparse
+import json
+from dataclasses import asdict, dataclass
+
+import numpy as np
+
+from src.config import load_config
+from src.embed import ApiEmbedder, Embedder
+from src.store import Store
+
+RRF_K = 60          # standard constant from the RRF paper
+CANDIDATES = 50     # how many hits each retriever contributes before fusion
+
+
+@dataclass
+class Hit:
+    score: float
+    path: str
+    page_start: int | None
+    page_end: int | None
+    text: str
+    vector_rank: int | None
+    keyword_rank: int | None
+
+
+def search(store: Store, embedder: Embedder, query: str, top_k: int, query_prefix: str = "") -> list[Hit]:
+    ids, mat = store.embedding_matrix()
+    if len(ids) == 0:
+        return []
+    # Query and chunk vectors must come from the same model, or similarities are meaningless.
+    store.check_embedding_model(embedder.model)
+
+    q = embedder.embed([query_prefix + query])[0]
+    q = q / (np.linalg.norm(q) or 1.0)
+    sims = mat @ q
+    vec_order = ids[np.argsort(-sims)[:CANDIDATES]].tolist()
+    kw_order = store.keyword_search(query, CANDIDATES)
+
+    vec_rank = {cid: r for r, cid in enumerate(vec_order)}
+    kw_rank = {cid: r for r, cid in enumerate(kw_order)}
+    fused = {
+        cid: sum(1.0 / (RRF_K + ranks[cid] + 1) for ranks in (vec_rank, kw_rank) if cid in ranks)
+        for cid in vec_rank.keys() | kw_rank.keys()
+    }
+    best = sorted(fused, key=fused.get, reverse=True)[:top_k]
+
+    rows = store.get_chunks(best)
+    return [
+        Hit(
+            score=round(fused[cid], 5),
+            path=rows[cid].path,
+            page_start=rows[cid].page_start,
+            page_end=rows[cid].page_end,
+            text=rows[cid].text,
+            vector_rank=vec_rank.get(cid),
+            keyword_rank=kw_rank.get(cid),
+        )
+        for cid in best
+    ]
+
+
+def _pages(h: Hit) -> str:
+    if h.page_start is None:
+        return ""
+    if h.page_start == h.page_end:
+        return f", p. {h.page_start}"
+    return f", pp. {h.page_start}-{h.page_end}"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("query", nargs="+")
+    ap.add_argument("-k", type=int, default=None, help="number of results (default: retrieval.top_k)")
+    ap.add_argument("--json", action="store_true", help="machine-readable output")
+    args = ap.parse_args()
+
+    cfg = load_config()
+    store = Store(cfg["paths"]["index_db"])
+    try:
+        hits = search(
+            store,
+            ApiEmbedder(cfg),
+            " ".join(args.query),
+            args.k or cfg["retrieval"]["top_k"],
+            cfg["retrieval"].get("query_prefix", ""),
+        )
+    finally:
+        store.close()
+
+    if args.json:
+        print(json.dumps([asdict(h) for h in hits], ensure_ascii=False, indent=2))
+        return 0
+    if not hits:
+        print("no results (is the index empty? run: python -m src.ingest)")
+    for i, h in enumerate(hits, 1):
+        snippet = h.text[:300] + ("…" if len(h.text) > 300 else "")
+        print(f"{i}. {h.path}{_pages(h)}   [score {h.score}, vec #{h.vector_rank}, kw #{h.keyword_rank}]")
+        print(f"   {snippet}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
