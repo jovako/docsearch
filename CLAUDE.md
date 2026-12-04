@@ -46,4 +46,5 @@ Pipeline: `extract` → `chunk` → `embed` → `store`, orchestrated by `ingest
 ## Repo notes
 
 - `docs/*` and `data/*` are gitignored (only `.gitkeep` is tracked); real documents and `data/index.sqlite` live there locally. Never commit them or `.env`.
-- Code style: Python 3.12 (`X | None`, `Path.is_relative_to`), dataclasses, type hints, short module docstrings explaining the *why*. No linter/formatter is configured.
+- Python 3.13 everywhere: the devcontainer (`node:24-trixie`, Debian's system Python) and the production image (`python:3.13-slim-trixie`). Keep the two in step when upgrading.
+- Code style: modern typing (`X | None`, `Path.is_relative_to`), dataclasses, type hints, short module docstrings explaining the *why*. No linter/formatter is configured.
