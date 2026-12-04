@@ -10,6 +10,7 @@ python -m src.check_env               # packages, docs/, data/, proxy + embeddin
 python -m src.ingest                  # incremental index update
 python -m src.ingest --rebuild        # wipe index, re-embed everything
 python -m src.search "query"          # -k N, --json
+python -m src.ask "question"          # search + chat model answer with [n] citations; -k N, --show-context
 python -m pytest                      # offline; uses FakeEmbedder, no proxy needed
 python -m pytest tests/test_chunk.py::test_short_text_is_one_chunk
 ```
@@ -19,15 +20,17 @@ python -m pytest tests/test_chunk.py::test_short_text_is_one_chunk
 
 ## Architecture
 
-Pipeline: `extract` → `chunk` → `embed` → `store`, orchestrated by `ingest`; `search` reads from `store`.
+Pipeline: `extract` → `chunk` → `embed` → `store`, orchestrated by `ingest`; `search` reads from `store`; `ask` sends the top `search` hits to the chat model.
 
 - [src/config.py](src/config.py) — loads `config.yaml`; resolves all `paths.*` to absolute paths relative to the repo root; `LLM_BASE_URL` env var overrides `llm_api.base_url` (used in Docker).
 - [src/extract.py](src/extract.py) — file → `list[(page, text)]`. Page is 1-based for PDF, `None` for DOCX/TXT/MD. `pymupdf` and `docx` are imported lazily so tests don't need them. `SUPPORTED` is the single source of truth for file types.
 - [src/chunk.py](src/chunk.py) — word-window chunking, no tokenizer (tokens ≈ words / 0.75). Each `Chunk` carries `page_start`/`page_end` for citations.
+- [src/llm.py](src/llm.py) — `make_client(cfg)` builds the one OpenAI client for the proxy (used by embedding and chat); `ChatModel` Protocol (`complete(messages) -> str`) and `ApiChat` (`chat_model`, temperature 0.2).
 - [src/embed.py](src/embed.py) — `Embedder` Protocol (`model` attr + `embed(texts) -> np.ndarray`); `ApiEmbedder` batches and retries with exponential backoff.
 - [src/store.py](src/store.py) — SQLite schema: `meta`, `documents` (path + sha256), `chunks` (float32 L2-normalised embedding blobs), external-content FTS5 table `chunks_fts` kept in sync by triggers. Vector search is a brute-force dot product over the full matrix in numpy.
 - [src/ingest.py](src/ingest.py) — discovers files, skips unchanged ones by SHA-256, replaces changed ones in a single transaction, deletes vanished ones. One failing file is logged and recorded in `Report.failed`, not fatal. Exit code 1 if anything failed.
 - [src/search.py](src/search.py) — top 50 from each retriever, merged with reciprocal rank fusion (`RRF_K=60`). The `query_prefix` from config is added to **queries only**, not documents (Qwen3 embedding convention).
+- [src/ask.py](src/ask.py) — RAG: hits become numbered excerpts `[1]..[k]` in the prompt; the system prompt demands answers only from them, with `[n]` citations, in the question's language. `Answer.sources[i]` is excerpt `[i+1]`, so keep prompt order and source order identical. Empty index → no model call.
 - [src/safe_paths.py](src/safe_paths.py) — `resolve_doc_path` resolves symlinks and rejects anything outside `docs/` (`PathOutsideSandbox`).
 
 ## Invariants to preserve
@@ -37,7 +40,7 @@ Pipeline: `extract` → `chunk` → `embed` → `store`, orchestrated by `ingest
 - **FTS safety**: `Store.keyword_search` quotes each term and ORs them so user input can't inject FTS5 syntax. Don't pass raw queries to `MATCH`.
 - **Atomic per-document writes**: `replace_document` deletes and reinserts within one `with self.db:` transaction.
 - Document identity is the POSIX path relative to `docs_dir`.
-- Tests must stay offline: inject a fake `Embedder` instead of calling the API (see `FakeEmbedder` in [tests/test_ingest_search.py](tests/test_ingest_search.py)).
+- Tests must stay offline: inject fakes instead of calling the API (`FakeEmbedder`, `FakeChat` in [tests/fakes.py](tests/fakes.py)).
 
 ## Security / deployment model
 

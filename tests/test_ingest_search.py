@@ -1,31 +1,10 @@
 """End-to-end ingest + search with a fake embedder (no API, no PDF libs)."""
-import hashlib
-import re
-
-import numpy as np
 import pytest
 
 from src.ingest import ingest
 from src.search import search
 from src.store import Store
-
-
-class FakeEmbedder:
-    """Hashed bag-of-words: texts sharing words get similar vectors."""
-
-    model = "fake-embedding"
-    dim = 256
-
-    def __init__(self):
-        self.calls = 0
-
-    def embed(self, texts):
-        self.calls += 1
-        out = np.zeros((len(texts), self.dim), dtype=np.float32)
-        for i, t in enumerate(texts):
-            for w in re.findall(r"\w+", t.lower()):
-                out[i, int(hashlib.md5(w.encode()).hexdigest(), 16) % self.dim] += 1
-        return out
+from tests.fakes import FakeEmbedder
 
 
 @pytest.fixture

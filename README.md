@@ -35,14 +35,25 @@ Search is hybrid: embedding similarity plus BM25 keyword ranking (SQLite FTS5), 
 with reciprocal rank fusion. Each hit shows the file, the page range, and its rank in
 both lists.
 
+## Ask
+
+    python -m src.ask "Wie viele ECTS hat das Modul Quantenmechanik?"
+    python -m src.ask -k 5 --show-context "partition function"
+
+Runs the search, sends the top hits (`retrieval.top_k`, default 8) to `chat_model` as
+numbered excerpts, and prints the answer with citations like [1], [2] followed by the
+list of sources. The model is told to answer only from the excerpts and to say so when
+they don't contain the answer. `--show-context` also prints the excerpts it was given.
+
 ## In Docker
 
     docker compose run --rm agent python -m src.ingest
     docker compose run --rm agent python -m src.search "your question"
+    docker compose run --rm agent python -m src.ask "your question"
 
 ## Tests
 
-    pytest                            # no API or proxy needed; uses a fake embedder
+    python -m pytest                  # no API or proxy needed; uses fake embedder and chat model
 
 ## Layout
 
@@ -53,8 +64,10 @@ both lists.
     src/check_env.py   environment check
     src/extract.py     PDF / DOCX / TXT / MD -> text per page
     src/chunk.py       text -> overlapping chunks with page ranges
+    src/llm.py         proxy client and chat model
     src/embed.py       embedding client for the proxy
     src/store.py       SQLite index: documents, chunks, vectors, FTS5
     src/ingest.py      CLI: build / update the index
     src/search.py      CLI: hybrid search
+    src/ask.py         CLI: answer a question from the search hits
     src/safe_paths.py  keeps every file access inside docs/

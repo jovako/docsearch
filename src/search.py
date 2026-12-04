@@ -69,7 +69,8 @@ def search(store: Store, embedder: Embedder, query: str, top_k: int, query_prefi
     ]
 
 
-def _pages(h: Hit) -> str:
+def page_label(h: Hit) -> str:
+    """', p. 3' / ', pp. 3-4' for citations; empty for files without pages."""
     if h.page_start is None:
         return ""
     if h.page_start == h.page_end:
@@ -104,7 +105,7 @@ def main() -> int:
         print("no results (is the index empty? run: python -m src.ingest)")
     for i, h in enumerate(hits, 1):
         snippet = h.text[:300] + ("…" if len(h.text) > 300 else "")
-        print(f"{i}. {h.path}{_pages(h)}   [score {h.score}, vec #{h.vector_rank}, kw #{h.keyword_rank}]")
+        print(f"{i}. {h.path}{page_label(h)}   [score {h.score}, vec #{h.vector_rank}, kw #{h.keyword_rank}]")
         print(f"   {snippet}\n")
     return 0
 
