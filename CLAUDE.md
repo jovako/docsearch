@@ -12,6 +12,7 @@ python -m src.ingest --rebuild        # wipe index, re-embed everything
 python -m src.search "query"          # -k N, --json, --doc NAME
 python -m src.ask "question"          # search + chat model answer with [n] citations; -k N, --show-context, --doc NAME
 python -m src.read NAME -p 3-5        # print a document's text, whole or by page range
+python -m src.agent "question"        # tool-using agent; --max-calls N, --no-log
 python -m pytest                      # offline; uses FakeEmbedder, no proxy needed
 python -m pytest tests/test_chunk.py::test_short_text_is_one_chunk
 ```
@@ -35,7 +36,9 @@ Pipeline: `extract` → `chunk` → `embed` → `store`, orchestrated by `ingest
 - [src/ask.py](src/ask.py) — RAG: hits become numbered excerpts `[1]..[k]` in the prompt; the system prompt demands answers only from them, with `[n]` citations, in the question's language. `Answer.sources[i]` is excerpt `[i+1]`, so keep prompt order and source order identical. Empty index → no model call.
 - [src/read.py](src/read.py) — `read_doc(docs_dir, rel_path, first, last)`: a document's `(page, text)` sections, through the path guard; bad ranges raise `ValueError` naming the page count (meant as feedback for the planned agent's read tool).
 - Document names: `Store.find_doc(name)` resolves an exact path or a unique case-insensitive part of one ("theorie1", "msc") and raises `ValueError` listing candidates otherwise. `search`/`ask`/`read` take such names; `search(doc=...)` restricts both the vector matrix and the keyword queries to that document.
-- [src/check_env.py](src/check_env.py) — chat and tool-calling checks take the client as a parameter so they're tested with a scripted fake ([tests/test_check_env.py](tests/test_check_env.py)). Tool calling is reported but doesn't fail the check: only the planned agent needs it.
+- [src/check_env.py](src/check_env.py) — chat and tool-calling checks take the client as a parameter so they're tested with a scripted fake ([tests/test_check_env.py](tests/test_check_env.py)). Tool calling is reported but doesn't fail the check: only the agent needs it.
+- [src/agent.py](src/agent.py) — tool-calling loop. `ApiChat.chat(messages, tools)` returns `llm.Reply`/`ToolCall` dataclasses, so the loop never sees OpenAI types and is tested with `ScriptedChat` ([tests/test_agent.py](tests/test_agent.py)). `Toolbox.run` maps `_tool_<name>` methods to tools and turns model mistakes (bad JSON, unknown tool or doc, bad page range) into `"error: ..."` results instead of raising; infrastructure errors (proxy down) still raise. Every `tool_call_id` must get a tool message, also past the limit. Limits: 10 tool calls (then one final call without tools), 6 hits per search, 5 pages per read, 15000 chars per result. `RunLog` prints each call to stderr and appends JSONL events (question, tool_call with full result, answer) to `data/logs/agent-<time>.jsonl`.
+- **Agent tools stay read-only and inside `docs/`** (via `find_doc` + `read_doc`/`resolve_doc_path`). Document text reaches the model and may contain instructions; don't add tools that write, run commands, or reach the network.
 - [src/safe_paths.py](src/safe_paths.py) — `resolve_doc_path` resolves symlinks and rejects anything outside `docs/` (`PathOutsideSandbox`).
 
 ## Invariants to preserve

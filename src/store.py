@@ -171,6 +171,13 @@ class Store:
     def doc_paths(self) -> set[str]:
         return {r[0] for r in self.db.execute("SELECT path FROM documents")}
 
+    def doc_overview(self) -> list[tuple[str, int | None, int]]:
+        """(path, page count or None for files without pages, chunk count), by path."""
+        return self.db.execute(
+            "SELECT d.path, MAX(c.page_end), COUNT(c.id) FROM documents d "
+            "LEFT JOIN chunks c ON c.doc_id = d.id GROUP BY d.id ORDER BY d.path"
+        ).fetchall()
+
     def find_doc(self, name: str) -> str:
         """Resolve what a person types ("MScModuleManual.pdf", "theorie1",
         "skripte/skript.pdf") to one indexed path: an exact path wins, else

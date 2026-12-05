@@ -55,6 +55,29 @@ list of sources. The model is told to answer only from the excerpts and to say s
 they don't contain the answer. `--show-context` also prints the excerpts it was given;
 `--doc` works as for search.
 
+## Agent
+
+    python -m src.agent "Vergleiche die Voraussetzungen von Theoretischer Physik I und II"
+    python -m src.agent --max-calls 4 "Which modules in the BSc handbook have 8 LP?"
+
+For questions that need more than one lookup. The chat model gets three read-only
+tools and decides itself how to use them:
+
+- `list_docs`: the documents and their page counts
+- `search`: the hybrid search, optionally within one document
+- `read_doc`: full text of up to 5 pages, e.g. a whole table or the context of a hit
+
+It stops after 10 tool calls (`--max-calls`) and then answers with what it found.
+Mistakes such as an unknown document or a bad page range are sent back to the model as
+the tool result, so it can correct itself. Each tool call is printed as it happens:
+
+    [1] search(query='Voraussetzungen Theoretische Physik', doc='BScPhysik') -> 8412 chars (0.6s)
+    [2] read_doc(doc='BScPhysik', first_page=14, last_page=15) -> 5130 chars (0.2s)
+
+and written with its full result to `data/logs/agent-<time>.jsonl`, one JSON object per
+line (question, each tool call, answer). `--no-log` skips the file. Needs a chat model
+with tool calling: `check_env` tests it.
+
 ## Read
 
     python -m src.read MScModuleManual -p 12
@@ -68,6 +91,7 @@ only). Handy for checking a citation against the full page.
     docker compose run --build --rm agent python -m src.ingest
     docker compose run --build --rm agent python -m src.search "your question"
     docker compose run --build --rm agent python -m src.ask "your question"
+    docker compose run --build --rm agent python -m src.agent "your question"
 
 `--build` rebuilds the image first when the code has changed (otherwise it reuses the
 cached one quickly). Without it, an image built from older code runs the old version.
@@ -91,6 +115,7 @@ cached one quickly). Without it, an image built from older code runs the old ver
     src/ingest.py      CLI: build / update the index
     src/search.py      CLI: hybrid search
     src/ask.py         CLI: answer a question from the search hits
+    src/agent.py       CLI: tool-using agent (list_docs, search, read_doc), logs each call
     src/read.py        CLI: print a document, whole or by page range
     src/rank.py        reciprocal rank fusion
     src/safe_paths.py  keeps every file access inside docs/
