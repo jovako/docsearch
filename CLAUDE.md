@@ -27,9 +27,10 @@ Pipeline: `extract` → `chunk` → `embed` → `store`, orchestrated by `ingest
 - [src/chunk.py](src/chunk.py) — word-window chunking, no tokenizer (tokens ≈ words / 0.75). Each `Chunk` carries `page_start`/`page_end` for citations.
 - [src/llm.py](src/llm.py) — `make_client(cfg)` builds the one OpenAI client for the proxy (used by embedding and chat); `ChatModel` Protocol (`complete(messages) -> str`) and `ApiChat` (`chat_model`, temperature 0.2).
 - [src/embed.py](src/embed.py) — `Embedder` Protocol (`model` attr + `embed(texts) -> np.ndarray`); `ApiEmbedder` batches and retries with exponential backoff.
-- [src/store.py](src/store.py) — SQLite schema: `meta`, `documents` (path + sha256), `chunks` (float32 L2-normalised embedding blobs), external-content FTS5 table `chunks_fts` kept in sync by triggers. Vector search is a brute-force dot product over the full matrix in numpy.
+- [src/store.py](src/store.py) — SQLite schema: `meta`, `documents` (path + sha256), `chunks` (float32 L2-normalised embedding blobs), two external-content FTS5 tables over the chunk text, both kept in sync by triggers: `chunks_fts` (whole words) and `chunks_tri` (trigram). `keyword_search` sends query terms of ≤ 4 characters to the word index (abbreviations like CP/LP/ECTS must match as words, not inside "effects") and longer terms to trigram (matches inside German compounds: "Mechanik" → "Quantenmechanik"), then merges both rankings with `rank.fuse`. `keyword_terms()` strips punctuation, single letters and a German/English stopword list. Trigram `remove_diacritics 1` needs SQLite ≥ 3.45 and is dropped on older SQLite. An index without `chunks_tri` gets it created and filled on `Store()` open (one transaction, no re-embedding). Vector search is a brute-force dot product over the full matrix in numpy.
 - [src/ingest.py](src/ingest.py) — discovers files, skips unchanged ones by SHA-256, replaces changed ones in a single transaction, deletes vanished ones. One failing file is logged and recorded in `Report.failed`, not fatal. Exit code 1 if anything failed.
-- [src/search.py](src/search.py) — top 50 from each retriever, merged with reciprocal rank fusion (`RRF_K=60`). The `query_prefix` from config is added to **queries only**, not documents (Qwen3 embedding convention).
+- [src/rank.py](src/rank.py) — `fuse()`: reciprocal rank fusion (`RRF_K=60`), used for vector + keyword results and for the two keyword indexes.
+- [src/search.py](src/search.py) — top 50 from each retriever, merged with `rank.fuse`. The `query_prefix` from config is added to **queries only**, not documents (Qwen3 embedding convention).
 - [src/ask.py](src/ask.py) — RAG: hits become numbered excerpts `[1]..[k]` in the prompt; the system prompt demands answers only from them, with `[n]` citations, in the question's language. `Answer.sources[i]` is excerpt `[i+1]`, so keep prompt order and source order identical. Empty index → no model call.
 - [src/safe_paths.py](src/safe_paths.py) — `resolve_doc_path` resolves symlinks and rejects anything outside `docs/` (`PathOutsideSandbox`).
 
@@ -37,7 +38,7 @@ Pipeline: `extract` → `chunk` → `embed` → `store`, orchestrated by `ingest
 
 - **Sandbox**: every file read from `docs/` must go through `resolve_doc_path`. Symlinks that escape `docs/` are skipped during discovery. Keep this for any new code that opens documents.
 - **One embedding model per index**: the model name is stored in `meta`; `Store.check_embedding_model` raises if config changes. Changing `embedding_model` means `--rebuild`.
-- **FTS safety**: `Store.keyword_search` quotes each term and ORs them so user input can't inject FTS5 syntax. Don't pass raw queries to `MATCH`.
+- **FTS safety**: `Store.keyword_search` reduces the query to `\w+` words via `keyword_terms()`, quotes each and ORs them (table names in its SQL are internal constants, never user input), so user input can't inject FTS5 syntax. Don't pass raw queries to `MATCH`.
 - **Atomic per-document writes**: `replace_document` deletes and reinserts within one `with self.db:` transaction.
 - Document identity is the POSIX path relative to `docs_dir`.
 - Tests must stay offline: inject fakes instead of calling the API (`FakeEmbedder`, `FakeChat` in [tests/fakes.py](tests/fakes.py)).

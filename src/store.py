@@ -1,8 +1,16 @@
-"""SQLite index: documents, chunks with embeddings, and an FTS5 keyword index.
+"""SQLite index: documents, chunks with embeddings, and two FTS5 keyword indexes.
 
 Embeddings are stored L2-normalised as float32 blobs, so cosine similarity
 is a plain dot product. Everything lives in one file under data/.
+
+Keyword search uses two indexes over the same chunk text, chosen per query term:
+- chunks_tri (trigram) for terms of 5+ characters: they match anywhere inside a
+  word, which German needs ("Mechanik" in "Quantenmechanik", "Modul" in "Moduls").
+- chunks_fts (whole words) for shorter terms: abbreviations like "CP", "LP" or
+  "ECTS" must match as words. Trigram can't match under 3 characters, and would
+  find "ECTS" inside "effects".
 """
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -11,6 +19,36 @@ from pathlib import Path
 import numpy as np
 
 from src.chunk import Chunk
+from src.rank import fuse
+
+
+def _pick_tokenizer() -> str:
+    """remove_diacritics needs SQLite >= 3.45 (lets "prufung" match "Prüfung");
+    older SQLite still gets substring matching, just without that."""
+    probe = sqlite3.connect(":memory:")
+    try:
+        probe.execute("CREATE VIRTUAL TABLE t USING fts5(x, tokenize='trigram remove_diacritics 1')")
+        return "trigram remove_diacritics 1"
+    except sqlite3.OperationalError:
+        return "trigram"
+    finally:
+        probe.close()
+
+
+TRIGRAM_TOKENIZER = _pick_tokenizer()
+
+MIN_TERM_LEN = 2         # single letters carry no meaning as search terms
+SHORT_TERM_MAX_LEN = 4   # up to this length: whole-word index; longer: trigram
+# Filler words would match nearly every chunk (and, as substrings, inside many words).
+STOPWORDS = frozenset("""
+    der die das den dem des ein eine einer eines einem einen und oder aber
+    wie was wer wo wann warum welche welcher welches welchen hat haben ist
+    sind war wird werden kann im in am an auf aus bei mit von zu zum zur
+    für über unter nach vor es er sie wir ihr man nicht kein keine auch noch
+    nur gibt dass ob so da um
+    the and or of to in on at for with by is are was were be what which who
+    how does do can from that this these those it its there as if no we
+""".split())
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -47,6 +85,21 @@ CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
 END;
 """
 
+# Added after the first indexes were built, so it is created (and, for an
+# existing index, filled) separately: see Store._ensure_trigram_index.
+TRIGRAM_SCHEMA = [
+    f"""CREATE VIRTUAL TABLE chunks_tri USING fts5(
+        text, content='chunks', content_rowid='id',
+        tokenize='{TRIGRAM_TOKENIZER}'
+    )""",
+    """CREATE TRIGGER chunks_tri_ai AFTER INSERT ON chunks BEGIN
+        INSERT INTO chunks_tri(rowid, text) VALUES (new.id, new.text);
+    END""",
+    """CREATE TRIGGER chunks_tri_ad AFTER DELETE ON chunks BEGIN
+        INSERT INTO chunks_tri(chunks_tri, rowid, text) VALUES ('delete', old.id, old.text);
+    END""",
+]
+
 
 @dataclass
 class ChunkRow:
@@ -63,6 +116,22 @@ class Store:
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(db_path))
         self.db.executescript(SCHEMA)
+        self._ensure_trigram_index()
+
+    def _ensure_trigram_index(self) -> None:
+        """Create the trigram index; on an index built before it existed, fill it
+        from the stored chunk text (no re-embedding). Table, triggers and fill
+        happen in one transaction, so a crash can't leave it half-built."""
+        exists = self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chunks_tri'"
+        ).fetchone()
+        if exists:
+            return
+        self.db.execute("BEGIN")
+        for statement in TRIGRAM_SCHEMA:
+            self.db.execute(statement)
+        self.db.execute("INSERT INTO chunks_tri(chunks_tri) VALUES ('rebuild')")
+        self.db.execute("COMMIT")
 
     def close(self) -> None:
         self.db.close()
@@ -146,14 +215,26 @@ class Store:
         return ids, mat
 
     def keyword_search(self, query: str, limit: int) -> list[int]:
-        """BM25 ranking over chunk text. Query words are OR-ed and quoted,
-        so user input can't break FTS5 syntax."""
-        terms = [t for t in query.split() if any(ch.isalnum() for ch in t)]
+        """BM25 ranking over chunk text. Short terms are looked up as whole words,
+        long ones as substrings (see module docstring); the two rankings are
+        merged by rank fusion. Each term is quoted and OR-ed, so user input
+        can't break FTS5 syntax."""
+        terms = keyword_terms(query)
+        short = [t for t in terms if len(t) <= SHORT_TERM_MAX_LEN]
+        long = [t for t in terms if len(t) > SHORT_TERM_MAX_LEN]
+        rankings = [
+            self._bm25("chunks_fts", short, limit),
+            self._bm25("chunks_tri", long, limit),
+        ]
+        scores = fuse(r for r in rankings if r)
+        return sorted(scores, key=scores.get, reverse=True)[:limit]
+
+    def _bm25(self, table: str, terms: list[str], limit: int) -> list[int]:
         if not terms:
             return []
-        fts_query = " OR ".join('"' + t.replace('"', '""') + '"' for t in terms)
+        fts_query = " OR ".join(f'"{t}"' for t in terms)  # \w+ words contain no quotes
         rows = self.db.execute(
-            "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts) LIMIT ?",
+            f"SELECT rowid FROM {table} WHERE {table} MATCH ? ORDER BY bm25({table}) LIMIT ?",
             (fts_query, limit),
         ).fetchall()
         return [r[0] for r in rows]
@@ -173,6 +254,18 @@ class Store:
         docs = self.db.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
         chunks = self.db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
         return docs, chunks
+
+
+def keyword_terms(query: str) -> list[str]:
+    """Words worth matching: punctuation stripped (with trigram, "Modul?" would
+    have to match the "?" too), single letters and filler words dropped,
+    duplicates removed."""
+    seen: dict[str, None] = {}
+    for w in re.findall(r"\w+", query):
+        w = w.lower()  # matching ignores case anyway
+        if len(w) >= MIN_TERM_LEN and w not in STOPWORDS:
+            seen.setdefault(w, None)
+    return list(seen)
 
 
 def _normalise(v: np.ndarray) -> np.ndarray:

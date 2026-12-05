@@ -16,9 +16,9 @@ import numpy as np
 
 from src.config import load_config
 from src.embed import ApiEmbedder, Embedder
+from src.rank import fuse
 from src.store import Store
 
-RRF_K = 60          # standard constant from the RRF paper
 CANDIDATES = 50     # how many hits each retriever contributes before fusion
 
 
@@ -48,10 +48,7 @@ def search(store: Store, embedder: Embedder, query: str, top_k: int, query_prefi
 
     vec_rank = {cid: r for r, cid in enumerate(vec_order)}
     kw_rank = {cid: r for r, cid in enumerate(kw_order)}
-    fused = {
-        cid: sum(1.0 / (RRF_K + ranks[cid] + 1) for ranks in (vec_rank, kw_rank) if cid in ranks)
-        for cid in vec_rank.keys() | kw_rank.keys()
-    }
+    fused = fuse([vec_order, kw_order])
     best = sorted(fused, key=fused.get, reverse=True)[:top_k]
 
     rows = store.get_chunks(best)
