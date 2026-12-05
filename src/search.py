@@ -3,6 +3,7 @@ combined with reciprocal rank fusion (RRF).
 
     python -m src.search "Wie viele ECTS hat das Modul Quantenmechanik?"
     python -m src.search -k 3 --json "statistical physics partition function"
+    python -m src.search --doc theorie1 "Lösung der Schwingungsgleichung"
 
 Vector search finds paraphrases; keyword search finds exact terms such as
 module codes or names that embeddings tend to blur. RRF needs no score
@@ -33,8 +34,18 @@ class Hit:
     keyword_rank: int | None
 
 
-def search(store: Store, embedder: Embedder, query: str, top_k: int, query_prefix: str = "") -> list[Hit]:
-    ids, mat = store.embedding_matrix()
+def search(
+    store: Store,
+    embedder: Embedder,
+    query: str,
+    top_k: int,
+    query_prefix: str = "",
+    doc: str | None = None,
+) -> list[Hit]:
+    """Hybrid search; with `doc` (a path or unique part of one, see
+    Store.find_doc) only within that document. Unknown `doc` raises ValueError."""
+    path = store.find_doc(doc) if doc else None
+    ids, mat = store.embedding_matrix(path)
     if len(ids) == 0:
         return []
     # Query and chunk vectors must come from the same model, or similarities are meaningless.
@@ -44,7 +55,7 @@ def search(store: Store, embedder: Embedder, query: str, top_k: int, query_prefi
     q = q / (np.linalg.norm(q) or 1.0)
     sims = mat @ q
     vec_order = ids[np.argsort(-sims)[:CANDIDATES]].tolist()
-    kw_order = store.keyword_search(query, CANDIDATES)
+    kw_order = store.keyword_search(query, CANDIDATES, path)
 
     vec_rank = {cid: r for r, cid in enumerate(vec_order)}
     kw_rank = {cid: r for r, cid in enumerate(kw_order)}
@@ -80,6 +91,7 @@ def main() -> int:
     ap.add_argument("query", nargs="+")
     ap.add_argument("-k", type=int, default=None, help="number of results (default: retrieval.top_k)")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
+    ap.add_argument("--doc", help="only search this document (path or unique part of it)")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -91,7 +103,11 @@ def main() -> int:
             " ".join(args.query),
             args.k or cfg["retrieval"]["top_k"],
             cfg["retrieval"].get("query_prefix", ""),
+            args.doc,
         )
+    except ValueError as e:  # --doc didn't name exactly one document
+        print(f"error: {e}")
+        return 2
     finally:
         store.close()
 

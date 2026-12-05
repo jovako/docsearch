@@ -171,6 +171,20 @@ class Store:
     def doc_paths(self) -> set[str]:
         return {r[0] for r in self.db.execute("SELECT path FROM documents")}
 
+    def find_doc(self, name: str) -> str:
+        """Resolve what a person types ("MScModuleManual.pdf", "theorie1",
+        "skripte/skript.pdf") to one indexed path: an exact path wins, else
+        a unique case-insensitive substring match. Raises ValueError otherwise."""
+        paths = sorted(self.doc_paths())
+        if name in paths:
+            return name
+        matches = [p for p in paths if name.lower() in p.lower()]
+        if len(matches) == 1:
+            return matches[0]
+        if not matches:
+            raise ValueError(f"no indexed document matches {name!r}; indexed: {', '.join(paths)}")
+        raise ValueError(f"{name!r} matches several documents: {', '.join(matches)}")
+
     def replace_document(
         self, path: str, sha256: str, size: int, chunks: list[Chunk], embeddings: np.ndarray
     ) -> None:
@@ -205,37 +219,46 @@ class Store:
 
     # --- retrieval ----------------------------------------------------------
 
-    def embedding_matrix(self) -> tuple[np.ndarray, np.ndarray]:
-        """All chunk ids and their (normalised) embeddings as one matrix."""
-        rows = self.db.execute("SELECT id, embedding FROM chunks").fetchall()
+    def embedding_matrix(self, doc: str | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """Chunk ids and their (normalised) embeddings as one matrix; all
+        chunks, or only those of the document at path `doc`."""
+        rows = self.db.execute(
+            "SELECT c.id, c.embedding FROM chunks c JOIN documents d ON d.id = c.doc_id "
+            "WHERE ?1 IS NULL OR d.path = ?1",
+            (doc,),
+        ).fetchall()
         if not rows:
             return np.empty(0, dtype=np.int64), np.empty((0, 0), dtype=np.float32)
         ids = np.array([r[0] for r in rows], dtype=np.int64)
         mat = np.vstack([np.frombuffer(r[1], dtype=np.float32) for r in rows])
         return ids, mat
 
-    def keyword_search(self, query: str, limit: int) -> list[int]:
-        """BM25 ranking over chunk text. Short terms are looked up as whole words,
-        long ones as substrings (see module docstring); the two rankings are
-        merged by rank fusion. Each term is quoted and OR-ed, so user input
-        can't break FTS5 syntax."""
+    def keyword_search(self, query: str, limit: int, doc: str | None = None) -> list[int]:
+        """BM25 ranking over chunk text, optionally only within the document at
+        path `doc`. Short terms are looked up as whole words, long ones as
+        substrings (see module docstring); the two rankings are merged by rank
+        fusion. Each term is quoted and OR-ed, so user input can't break FTS5
+        syntax."""
         terms = keyword_terms(query)
         short = [t for t in terms if len(t) <= SHORT_TERM_MAX_LEN]
         long = [t for t in terms if len(t) > SHORT_TERM_MAX_LEN]
         rankings = [
-            self._bm25("chunks_fts", short, limit),
-            self._bm25("chunks_tri", long, limit),
+            self._bm25("chunks_fts", short, limit, doc),
+            self._bm25("chunks_tri", long, limit, doc),
         ]
         scores = fuse(r for r in rankings if r)
         return sorted(scores, key=scores.get, reverse=True)[:limit]
 
-    def _bm25(self, table: str, terms: list[str], limit: int) -> list[int]:
+    def _bm25(self, table: str, terms: list[str], limit: int, doc: str | None) -> list[int]:
         if not terms:
             return []
         fts_query = " OR ".join(f'"{t}"' for t in terms)  # \w+ words contain no quotes
         rows = self.db.execute(
-            f"SELECT rowid FROM {table} WHERE {table} MATCH ? ORDER BY bm25({table}) LIMIT ?",
-            (fts_query, limit),
+            f"SELECT rowid FROM {table} WHERE {table} MATCH ?1 "
+            "AND (?2 IS NULL OR rowid IN ("
+            "    SELECT c.id FROM chunks c JOIN documents d ON d.id = c.doc_id WHERE d.path = ?2)) "
+            f"ORDER BY bm25({table}) LIMIT ?3",
+            (fts_query, doc, limit),
         ).fetchall()
         return [r[0] for r in rows]
 

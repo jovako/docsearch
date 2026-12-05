@@ -2,6 +2,7 @@
 
     python -m src.ask "Wie viele ECTS hat das Modul Quantenmechanik?"
     python -m src.ask -k 5 --show-context "partition function"
+    python -m src.ask --doc MScModuleManual "What are the prerequisites for the master thesis?"
 
 Runs the hybrid search, then sends the top hits to the chat model as numbered
 excerpts with the instruction to answer only from them and cite them as [1],
@@ -48,8 +49,9 @@ def ask(
     question: str,
     top_k: int,
     query_prefix: str = "",
+    doc: str | None = None,
 ) -> Answer:
-    hits = search(store, embedder, question, top_k, query_prefix)
+    hits = search(store, embedder, question, top_k, query_prefix, doc)
     if not hits:  # nothing to ground an answer in: don't let the model guess
         return Answer(text="", sources=[])
     return Answer(text=chat.complete(build_messages(question, hits)), sources=hits)
@@ -60,6 +62,7 @@ def main() -> int:
     ap.add_argument("question", nargs="+")
     ap.add_argument("-k", type=int, default=None, help="excerpts to send (default: retrieval.top_k)")
     ap.add_argument("--show-context", action="store_true", help="also print the excerpts sent to the model")
+    ap.add_argument("--doc", help="only use this document (path or unique part of it)")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -72,7 +75,11 @@ def main() -> int:
             " ".join(args.question),
             args.k or cfg["retrieval"]["top_k"],
             cfg["retrieval"].get("query_prefix", ""),
+            args.doc,
         )
+    except ValueError as e:  # --doc didn't name exactly one document
+        print(f"error: {e}")
+        return 2
     finally:
         store.close()
 
