@@ -78,6 +78,39 @@ and written with its full result to `data/logs/agent-<time>.jsonl`, one JSON obj
 line (question, each tool call, answer). `--no-log` skips the file. Needs a chat model
 with tool calling: `check_env` tests it.
 
+## Conversation, summaries, routing (LangGraph)
+
+    python -m src.graph "Wie viele LP hat das Modul Quantenmechanik?"
+    python -m src.graph --thread t-20261206-101500 "Und im Master?"
+    python -m src.graph --chat
+    python -m src.graph "Fasse theorie1 Seiten 10-30 zusammen"
+
+A version built with LangGraph that combines the commands above. A first model call
+decides per question:
+
+- `answer`: one search and one answer, as with `ask`;
+- `agent`: the tool loop, as with `agent`;
+- `summarize`: a summary of a document or page range. Its pages are split into parts that
+  are summarized in parallel and then combined, with page references.
+
+`--mode answer|agent|summarize` skips that decision. Each run is a conversation (printed at
+the end); `--thread` continues one, so follow-ups like "und im Master?" work. `--chat` asks
+repeatedly in one conversation. Conversations are stored in `data/graph-memory.sqlite`.
+
+Every model call (which step, time, tokens) and tool call is printed and logged to
+`data/logs/graph-<time>.jsonl`. LangSmith tracing is switched off in the code, so nothing is
+sent anywhere except the proxy.
+
+## Links to the sources
+
+`search`, `ask`, `agent` and `graph` print a link per source that opens the file at the
+cited page (`file:///…/doc.pdf#page=12`; browsers' PDF viewers jump to the page). If
+the viewer can't reach that path, set `DOC_LINK_BASE` (in `.env` for Docker, where docs/
+is `/app/docs` inside the container), for example:
+
+    DOC_LINK_BASE=file:///home/you/docsearch/docs/
+    DOC_LINK_BASE=http://localhost:8000/      # with: python -m http.server -d docs 8000
+
 ## Read
 
     python -m src.read MScModuleManual -p 12
@@ -92,6 +125,7 @@ only). Handy for checking a citation against the full page.
     docker compose run --build --rm agent python -m src.search "your question"
     docker compose run --build --rm agent python -m src.ask "your question"
     docker compose run --build --rm agent python -m src.agent "your question"
+    docker compose run --build --rm agent python -m src.graph --chat
 
 `--build` rebuilds the image first when the code has changed (otherwise it reuses the
 cached one quickly). Without it, an image built from older code runs the old version.
@@ -116,6 +150,8 @@ cached one quickly). Without it, an image built from older code runs the old ver
     src/search.py      CLI: hybrid search
     src/ask.py         CLI: answer a question from the search hits
     src/agent.py       CLI: tool-using agent (list_docs, search, read_doc), logs each call
+    src/graph.py       CLI: LangGraph version: routing, follow-up questions, summaries
+    src/links.py       links that open a document at a page
     src/read.py        CLI: print a document, whole or by page range
     src/rank.py        reciprocal rank fusion
     src/safe_paths.py  keeps every file access inside docs/

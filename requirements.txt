@@ -4,3 +4,7 @@ numpy
 openai
 pyyaml
 pytest
+# Only for src.graph (the LangGraph version); everything else works without them.
+langgraph>=1.2
+langgraph-checkpoint-sqlite>=3.1
+langchain-openai>=1.8
