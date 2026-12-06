@@ -17,6 +17,7 @@ import numpy as np
 
 from src.config import load_config
 from src.embed import ApiEmbedder, Embedder
+from src.links import doc_link, link_base
 from src.rank import fuse
 from src.store import Store
 
@@ -116,9 +117,11 @@ def main() -> int:
         return 0
     if not hits:
         print("no results (is the index empty? run: python -m src.ingest)")
+    base = link_base(cfg)
     for i, h in enumerate(hits, 1):
         snippet = h.text[:300] + ("…" if len(h.text) > 300 else "")
         print(f"{i}. {h.path}{page_label(h)}   [score {h.score}, vec #{h.vector_rank}, kw #{h.keyword_rank}]")
+        print(f"   {doc_link(base, h.path, h.page_start)}")
         print(f"   {snippet}\n")
     return 0
 

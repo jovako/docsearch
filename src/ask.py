@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 from src.config import load_config
 from src.embed import ApiEmbedder, Embedder
+from src.links import doc_link, link_base
 from src.llm import ApiChat, ChatModel
 from src.search import Hit, page_label, search
 from src.store import Store
@@ -89,8 +90,9 @@ def main() -> int:
 
     print(answer.text.strip())
     print("\nSources:")
+    base = link_base(cfg)
     for i, h in enumerate(answer.sources, 1):
-        print(f"  [{i}] {h.path}{page_label(h)}")
+        print(f"  [{i}] {h.path}{page_label(h)}  {doc_link(base, h.path, h.page_start)}")
         if args.show_context:
             print("      " + h.text.replace("\n", " ")[:500] + "\n")
     return 0

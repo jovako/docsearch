@@ -24,6 +24,7 @@ from typing import Any, Callable, TextIO
 
 from src.config import load_config
 from src.embed import ApiEmbedder, Embedder
+from src.links import cited_pages, doc_link, link_base
 from src.llm import ApiChat, ToolCall, ToolChatModel
 from src.read import read_doc
 from src.search import page_label, search
@@ -243,6 +244,14 @@ def run_agent(
     return AgentResult(answer, calls, False, messages)
 
 
+def print_links(cited: list[tuple[str, int | None]], base: str) -> None:
+    """The documents cited in an answer, as links that open them at the page."""
+    if cited:
+        print("\nLinks:")
+        for path, page in cited:
+            print(f"  {path}" + (f", p. {page}" if page else "") + f"  {doc_link(base, path, page)}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("question", nargs="+")
@@ -259,10 +268,12 @@ def main() -> int:
     try:
         tools = Toolbox(store, ApiEmbedder(cfg), Path(cfg["paths"]["docs_dir"]), cfg["retrieval"].get("query_prefix", ""))
         result = run_agent(ApiChat(cfg), tools, " ".join(args.question), RunLog(log_path), args.max_calls)
+        paths = [p for p, _, _ in store.doc_overview()]
     finally:
         store.close()
 
     print(result.answer.strip())
+    print_links(cited_pages(result.answer, paths), link_base(cfg))
     if not result.finished:
         print(f"\n(stopped after {result.tool_calls} tool calls; the answer may be incomplete)")
     if log_path:

@@ -30,6 +30,7 @@ services:
     pids_limit: 200
     environment:
       - LLM_BASE_URL=http://proxy:8080/v1
+      - DOC_LINK_BASE=${DOC_LINK_BASE:-}             # host location of docs/ for printed links
     volumes:
       - ./docs:/app/docs:ro          # documents: read-only
       - ./data:/app/data             # index: the only writable location

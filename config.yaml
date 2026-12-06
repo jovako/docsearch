@@ -16,6 +16,11 @@ chunking:
   max_tokens: 500           # approximate target size per chunk
   overlap_tokens: 60
 
+links:                      # where printed links point; see src/links.py
+  # Empty: the local docs/ folder as file://. The DOC_LINK_BASE env var overrides this,
+  # e.g. file:///home/you/docsearch/docs/ when running in Docker, or http://localhost:8000/
+  base_url: ""
+
 retrieval:
   top_k: 8
   # Qwen3 embedding models expect an instruction in front of queries (not documents).
