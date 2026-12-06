@@ -1,4 +1,27 @@
-# Document search environment
+# docsearch
+
+Ask questions about your own documents (PDF, DOCX, Markdown, text) and get answers that
+cite the file and page, with links that open the page. Meant for documents that shouldn't
+be sent to an ordinary AI service.
+
+- **Confidential.** The only outside service is an LLM API reached through the
+  [Privatemode](https://www.privatemode.ai/) proxy, which runs the models in confidential
+  computing: the documents are encrypted on the way to the model and not visible to the
+  provider. The index, search and logs stay on your machine in one SQLite file.
+- **Good with German.** Built for German university module handbooks and lecture notes:
+  keyword search finds words inside compounds ("Mechanik" finds "Quantenmechanik") and
+  abbreviations like LP/CP/ECTS. Umlauts that LaTeX PDFs store as separate characters
+  ("L¨osung") are repaired. English works as well.
+- **Several ways to ask:** plain hybrid search (embeddings + BM25), a one-shot answer with
+  citations, an agent that searches and reads pages itself, and a LangGraph version with
+  follow-up questions, summaries of whole documents and automatic routing between them.
+- **Locked down in Docker:** the container can reach the proxy and nothing else, and has
+  read-only access to the documents. The model's tools can only read inside `docs/`.
+
+Any OpenAI-compatible API with a chat model and an embedding model should work in principle
+(set `llm_api` in `config.yaml`), but only Privatemode has been tested.
+
+This is a personal project, not a maintained product.
 
 ## Setup (on your machine)
 
