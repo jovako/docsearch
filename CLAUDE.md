@@ -55,7 +55,7 @@ Pipeline: `extract` → `chunk` → `embed` → `store`, orchestrated by `ingest
 
 ## Security / deployment model
 
-[docker-compose.yml](docker-compose.yml) is deliberately locked down: the `agent` container sits only on an `internal` network and can reach the proxy and nothing else. It runs as a non-root UID with a read-only root filesystem, all capabilities dropped, `docs/` mounted read-only, and `data/` as the only writable mount. Don't loosen these settings (network egress, writable mounts, capabilities) without being asked. `.devcontainer/` is the dev sandbox and is gitignored. Its `init-firewall.sh` is kept as an example only and is not run (nothing starts it), so the devcontainer has normal outbound access, including to PyPI. Don't wire it in or delete it.
+[docker-compose.yml](docker-compose.yml) is deliberately locked down: the `agent` container sits only on an `internal` network and can reach the proxy and nothing else. Only the proxy gets the real API key: it runs with `--api-key-fallback if-placeholder` (needed since proxy v1.65, which stopped adding its key by default) and the agent sends `PRIVATEMODE_API_KEY=placeholder`. The agent container runs as a non-root UID with a read-only root filesystem, all capabilities dropped, `docs/` mounted read-only, and `data/` as the only writable mount. Don't loosen these settings (network egress, writable mounts, capabilities) without being asked. `.devcontainer/` is the dev sandbox and is gitignored. Its `init-firewall.sh` is kept as an example only and is not run (nothing starts it), so the devcontainer has normal outbound access, including to PyPI. Don't wire it in or delete it.
 
 ## Repo notes
 

@@ -6,7 +6,9 @@
 services:
   proxy:
     image: ${PROXY_IMAGE:?set PROXY_IMAGE in .env}
-    command: ["--api-key", "${PRIVATEMODE_API_KEY:?set PRIVATEMODE_API_KEY in .env}"]
+    # Only the proxy holds the API key. Since proxy v1.65 it no longer adds the key to
+    # requests by default; if-placeholder adds it to requests that send the key "placeholder".
+    command: ["--api-key", "${PRIVATEMODE_API_KEY:?set PRIVATEMODE_API_KEY in .env}", "--api-key-fallback", "if-placeholder"]
     networks:
       - agent_net
       - egress
@@ -30,6 +32,7 @@ services:
     pids_limit: 200
     environment:
       - LLM_BASE_URL=http://proxy:8080/v1
+      - PRIVATEMODE_API_KEY=placeholder              # not the real key: the proxy fills it in
       - DOC_LINK_BASE=${DOC_LINK_BASE:-}             # host location of docs/ for printed links
     volumes:
       - ./docs:/app/docs:ro          # documents: read-only
