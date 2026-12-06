@@ -178,3 +178,7 @@ cached one quickly). Without it, an image built from older code runs the old ver
     src/read.py        CLI: print a document, whole or by page range
     src/rank.py        reciprocal rank fusion
     src/safe_paths.py  keeps every file access inside docs/
+
+## License
+
+MIT, see [LICENSE](LICENSE).
